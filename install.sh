@@ -57,6 +57,9 @@ while [[ $# -gt 0 ]]; do
         --version)
             [[ $# -ge 2 ]] || die "--version requires a value"
             VERSION="$2"; shift 2 ;;
+        --version=*)
+            [[ -n "${1#*=}" ]] || die "--version requires a value"
+            VERSION="${1#*=}"; shift ;;
         --help)
             log "Usage: install.sh [--version <tag>]"
             log "Without --version: the latest release on a first install, then the"
