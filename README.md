@@ -111,12 +111,16 @@ checks a backup without restoring it.
 
 ## Development
 
-Lint both scripts with [ShellCheck](https://www.shellcheck.net) before
-committing, as CI does (`brew install shellcheck`):
+Lint the scripts with [ShellCheck](https://www.shellcheck.net) and run the
+tests before committing, as CI does (`brew install shellcheck`):
 
 ```bash
-shellcheck db-backup install.sh
+shellcheck db-backup install.sh tests/*.sh
+bash tests/args.sh
 ```
+
+The tests run offline: stub `rclone`, `mysql` and `curl` binaries stand in
+for the real ones.
 
 ## Releasing
 
@@ -130,6 +134,6 @@ option, a changed default, retention that would keep or delete different
 backups), and say what to change in the release notes. New options and fixes
 are minor and patch releases.
 
-CI checks both scripts with shellcheck, and that a release tag matches
+CI runs shellcheck and the tests, and checks that a release tag matches
 `VERSION`. `install.sh` runs straight from `main`, so changes to it take
 effect without a release.
