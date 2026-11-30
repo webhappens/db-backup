@@ -204,11 +204,13 @@ fi
 
 cat <<'EOF'
 
-Next steps, as the user that will run backups (e.g. forge):
-  1. rclone config        # add a remote for the bucket
-  2. Write an env file only that user can read (chmod 600), e.g.
-     ~/db-backup.env -- see db-backup --help for the variables
-  3. db-backup --env ~/db-backup.env --dry-run
-  4. Schedule it, e.g. as a Forge scheduled job or in /etc/cron.d/db-backup:
-     0 * * * * forge /usr/local/bin/db-backup --env /home/forge/db-backup.env --log /home/forge/db-backup.log --hourly 48 --daily 14 --monthly 6
+Next steps, as the user that will run backups (e.g. forge), not root.
+The README has each one in full, with a Cloudflare R2 example:
+https://github.com/webhappens/db-backup#set-up
+  1. rclone config        # add a remote for the bucket, e.g. r2
+  2. Store the database credentials. MySQL:
+     mysql_config_editor set --login-path=backup --host=127.0.0.1 --user=forge --password
+  3. db-backup --login-path backup --primary r2:my-bucket/database --dry-run
+  4. Schedule it hourly, e.g. as a Forge scheduled job run as forge:
+     /usr/local/bin/db-backup --login-path backup --primary r2:my-bucket/database --log /home/forge/db-backup.log --hourly 24 --daily 30 --monthly 12
 EOF

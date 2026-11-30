@@ -45,32 +45,106 @@ pushes).
 
 ## Set up
 
-As the user that will run the backups (e.g. `forge`):
+Do every step as the user that will run the backups (e.g. `forge`), not
+root: rclone and MySQL keep their credentials in that user's home directory,
+and a job run as `forge` won't find ones set up as root.
 
-1. Add an rclone remote for the bucket: `rclone config`
-2. Write an env file only that user can read (`chmod 600 ~/db-backup.env`):
+### 1. Add an rclone remote
 
-   ```bash
-   DB_DRIVER=mysql            # mysql | mariadb | pgsql
-   DB_USER=forge
-   DB_PASSWORD=secret
-   DB_NAMES=ALL               # or a space-separated list
-   RCLONE_PRIMARY=hetzner:my-bucket/db-backups
-   RETENTION_HOURLY=48
-   RETENTION_DAILY=14
-   RETENTION_MONTHLY=6
-   PING_URL=https://hc-ping.com/<uuid>/{status}
-   ```
+Run `rclone config` and add a remote for the bucket. Any rclone backend
+works; this walks through Cloudflare R2.
 
-3. Check it: `db-backup --env ~/db-backup.env --dry-run`
-4. Schedule it, as a Forge scheduled job or in `/etc/cron.d/db-backup`:
+In the Cloudflare dashboard, create an R2 API token with **Object Read &
+Write** on the bucket, and note its access key ID, secret access key and your
+account ID. Then in `rclone config`, add a remote named `r2` of type
+`s3` (Amazon S3 compliant) with provider `Cloudflare`, the keys, and the
+endpoint `https://<account-id>.r2.cloudflarestorage.com`. It's saved to
+`~/.config/rclone/rclone.conf` like this:
 
-   ```
-   0 * * * * forge /usr/local/bin/db-backup --env /home/forge/db-backup.env --log /home/forge/db-backup.log
-   ```
+```ini
+[r2]
+type = s3
+provider = Cloudflare
+access_key_id = <access key id>
+secret_access_key = <secret access key>
+region = auto
+endpoint = https://<account-id>.r2.cloudflarestorage.com
+no_check_bucket = true
+```
 
-`db-backup --help` lists every option, including credential stores
-(`--login-path`, `--service`) that keep the password out of the env file.
+Add `no_check_bucket = true` by hand (or under the advanced options): a
+token limited to one bucket can't check or create buckets, so uploads fail
+without it.
+
+Check the remote can see the bucket (no output and no error is fine for an
+empty bucket):
+
+```bash
+rclone lsf r2:my-bucket
+```
+
+Backups go to `<remote>:<bucket>/<path>`, e.g. `--primary r2:my-bucket/database`.
+
+### 2. Store the database credentials
+
+**MySQL: a login path (recommended).** `mysql_config_editor` stores the
+credentials in `~/.mylogin.cnf`, readable only by that user, so the password
+isn't in an env file or the job's command line. It asks for the password:
+
+```bash
+mysql_config_editor set --login-path=backup --host=127.0.0.1 --user=forge --password
+mysql --login-path=backup -e 'SHOW DATABASES'   # check it
+```
+
+Then pass `--login-path backup` (or `DB_LOGIN_PATH=backup` in an env file).
+The user needs to be able to read every database it backs up; on Forge,
+the `forge` database user can.
+
+**PostgreSQL:** use a `~/.pg_service.conf` service with `--service`, or peer
+authentication over the socket; `db-backup --help` has both.
+
+**Otherwise (e.g. MariaDB, which doesn't include `mysql_config_editor`):**
+put the password in an env file only that user can read
+(`chmod 600 ~/db-backup.env`) and pass `--env ~/db-backup.env`:
+
+```bash
+DB_DRIVER=mariadb          # mysql | mariadb | pgsql
+DB_USER=forge
+DB_PASSWORD=secret
+```
+
+### 3. Try a dry run
+
+```bash
+db-backup --login-path backup --primary r2:my-bucket/database --dry-run
+```
+
+It connects to the database to list what it would back up, but uploads and
+deletes nothing. Then run it once without `--dry-run`, and check the bucket
+with `rclone lsf -R r2:my-bucket/database`.
+
+### 4. Schedule it
+
+As a Forge scheduled job, run as `forge`, hourly:
+
+```bash
+/usr/local/bin/db-backup --login-path backup --primary r2:my-bucket/database --log /home/forge/db-backup.log --hourly 24 --daily 30 --monthly 12 --ping-success https://<heartbeat-url>
+```
+
+Or in `/etc/cron.d/db-backup`:
+
+```
+0 * * * * forge /usr/local/bin/db-backup --login-path backup --primary r2:my-bucket/database --log /home/forge/db-backup.log --hourly 24 --daily 30 --monthly 12
+```
+
+Tiered retention (`--hourly`, `--daily`, `--monthly`) only needs one hourly
+job: each run thins older backups down to one a day, then one a month.
+
+Every option can go on the command line (`--option value` or
+`--option=value`) or in an env file passed with `--env`; `db-backup --help`
+lists them with their env vars. Without `--env`, db-backup reads `.env` from
+the directory it runs in if there is one, so don't run it from inside an app
+whose `.env` has its own `DB_*` settings.
 
 ## Monitoring
 
@@ -97,11 +171,11 @@ that dies part-way has its truncated file removed.
 
 ```bash
 # MySQL / MariaDB
-rclone cat hetzner:my-bucket/db-backups/20261113020000/myapp.sql.gz \
+rclone cat r2:my-bucket/database/20261113020000/myapp.sql.gz \
   | gunzip | mysql -u root -p myapp
 
 # PostgreSQL: the dump drops and recreates the database, so connect to another
-rclone cat hetzner:my-bucket/db-backups/20261113020000/myapp.sql.gz \
+rclone cat r2:my-bucket/database/20261113020000/myapp.sql.gz \
   | gunzip | psql -U postgres -d postgres -v ON_ERROR_STOP=1
 ```
 
