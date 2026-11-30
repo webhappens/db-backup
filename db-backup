@@ -18,7 +18,7 @@
 
 set -eo pipefail
 
-VERSION=1.1.0
+VERSION=1.1.1
 
 # Hetzner Object Storage became a built-in S3 provider in 1.72.0. Distro
 # packages are often far older (Ubuntu 24.04 ships 1.60); install.sh installs
@@ -260,6 +260,16 @@ need() { [[ "$2" -ge 2 ]] || die "Option '$1' requires a value"; }
 if [[ $# -eq 0 ]]; then show_help; exit 0; fi
 
 while [[ $# -gt 0 ]]; do
+    # Accept --option=value as well as --option value: split it into two
+    # arguments and parse those.
+    if [[ "$1" == --?*=* ]]; then
+        case "${1%%=*}" in
+            --dry-run|--quiet|--verbose|--help|--version)
+                die "Option '${1%%=*}' does not take a value" ;;
+        esac
+        [[ -n "${1#*=}" ]] || die "Option '${1%%=*}' requires a value"
+        set -- "${1%%=*}" "${1#*=}" "${@:2}"
+    fi
     case "$1" in
         -d|--driver)     need "$1" $#; CLI_DRIVER="$2";     shift 2 ;;
         -h|--host)       need "$1" $#; CLI_HOST="$2";       shift 2 ;;
